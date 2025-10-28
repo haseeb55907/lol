@@ -1,0 +1,85 @@
+import json
+import pandas as pd
+import re
+import numpy as np
+from transformers import pipeline
+import matplotlib.pyplot as plt
+
+# Load BERT sentiment analysis model
+sentiment_pipeline = pipeline("sentiment-analysis")
+
+# 🔧 Normalize title for matching
+def normalize_title(title):
+    return re.sub(r'\W+', '', title.lower())
+
+# 🔍 Analyze sentiment of each sentence
+def analyze_sentiment_bert(sentences):
+    scores = []
+    for result in sentiment_pipeline(sentences, truncation=True):
+        label = result['label']
+        score = result['score']
+        compound = score if label == 'POSITIVE' else -score
+        scores.append(compound)
+    return scores
+
+# ➗ Compute average sentiment
+def calculate_average_sentiment(scores):
+    return sum(scores) / len(scores) if scores else 0
+
+# 📈 Smooth scores (rolling average)
+def smooth_scores(scores, window=5):
+    return np.convolve(scores, np.ones(window) / window, mode='valid')
+
+# 📁 Load preprocessed scripts
+with open('preprocessed_scripts.json', 'r', encoding='utf-8') as f:
+    scripts = json.load(f)
+
+# 📁 Load metadata
+try:
+    metadata = pd.read_csv('metadata.csv', encoding='utf-8')
+except FileNotFoundError:
+    metadata = pd.DataFrame(columns=['title', 'box_office', 'rating'])
+
+# 🧽 Normalize metadata titles for matching
+metadata_dict = {
+    normalize_title(row['title']): {'box_office': row['box_office'], 'rating': row['rating']}
+    for _, row in metadata.iterrows()
+}
+
+# 📊 Analyze sentiment & collect results
+results = []
+
+for title, sentences in scripts.items():
+    print(f"Processing: {title}")
+    normalized_title = normalize_title(title.replace(".txt", ""))
+    sentiment_scores = analyze_sentiment_bert(sentences)
+    avg_sentiment = calculate_average_sentiment(sentiment_scores)
+    smoothed_scores = smooth_scores(sentiment_scores)
+    metadata_entry = metadata_dict.get(normalized_title, {'box_office': None, 'rating': None})
+
+    results.append({
+        'title': title.replace(".txt", ""),
+        'average_sentiment': avg_sentiment,
+        'box_office': metadata_entry['box_office'],
+        'rating': metadata_entry['rating'],
+        'sentiment_curve': sentiment_scores,
+        'smoothed_curve': smoothed_scores.tolist()
+    })
+
+# 💾 Save summary results to CSV
+results_df = pd.DataFrame([{
+    'title': r['title'],
+    'average_sentiment': r['average_sentiment'],
+    'box_office': r['box_office'],
+    'rating': r['rating']
+} for r in results])
+
+results_df.to_csv('results_bert.csv', index=False, encoding='utf-8')
+
+# 💾 Save sentiment curves to JSON for visualization
+with open('sentiment_curves.json', 'w', encoding='utf-8') as f:
+    json.dump({r['title']: r['smoothed_curve'] for r in results}, f, indent=2)
+
+print("\n✅ BERT sentiment analysis completed.")
+print("📄 Results saved to 'results_bert.csv'")
+print("📈 Sentiment curves saved to 'sentiment_curves.json'")
